@@ -11,11 +11,14 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 
 /**
- * @param {{ endpoint: string, columns: object[], emptyMessage?: string }} props
+ * @param {{ endpoint: string, columns: object[], emptyMessage?: string,
+ *   header?: (data: object) => import('react').ReactNode }} props
+ *   `header` renders above the table from the full response (e.g. totals).
  */
-export default function RemoteDataTable({ endpoint, columns, emptyMessage }) {
+export default function RemoteDataTable({ endpoint, columns, emptyMessage, header }) {
   const router = useRouter();
   const [rows, setRows] = useState(null);
+  const [response, setResponse] = useState(null);
   const [error, setError] = useState(null);
 
   useEffect(() => {
@@ -35,7 +38,11 @@ export default function RemoteDataTable({ endpoint, columns, emptyMessage }) {
         if (!res.ok) throw new Error(`Request failed (${res.status})`);
         return res.json();
       })
-      .then((data) => { if (!cancelled && data) setRows(data.rows ?? []); })
+      .then((data) => {
+        if (cancelled || !data) return;
+        setResponse(data);
+        setRows(data.rows ?? []);
+      })
       .catch(() => { if (!cancelled) setError('Failed to load this data.'); });
     return () => { cancelled = true; };
   }, [endpoint, router]);
@@ -55,12 +62,21 @@ export default function RemoteDataTable({ endpoint, columns, emptyMessage }) {
       </div>
     );
   }
+  const top = header ? header(response) : null;
   if (rows.length === 0) {
     return (
-      <Card>
-        <CardContent className="text-sm text-muted-foreground">{emptyMessage ?? 'No records found.'}</CardContent>
-      </Card>
+      <>
+        {top}
+        <Card>
+          <CardContent className="text-sm text-muted-foreground">{emptyMessage ?? 'No records found.'}</CardContent>
+        </Card>
+      </>
     );
   }
-  return <DataTable data={rows} columns={columns} />;
+  return (
+    <>
+      {top}
+      <DataTable data={rows} columns={columns} />
+    </>
+  );
 }

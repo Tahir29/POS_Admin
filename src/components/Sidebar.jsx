@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { clientLogout } from '@/lib/clientLogout';
 import {
-  Activity, Eye, Footprints, GanttChart, Heart, History, IndianRupee, LayoutDashboard, LogIn, LogOut, Route, ShoppingCart, Store, Users,
+  Activity, BarChart3, Eye, Footprints, GanttChart, Heart, History, IndianRupee, LayoutDashboard, LogIn, LogOut, Route, ShoppingCart, Store, Users,
 } from 'lucide-react';
 import {
   Sidebar,
@@ -23,7 +23,8 @@ import {
 
 // `filtered` pages follow the admin-wide date/store filter (hooks/use-filters),
 // so their links carry the current ?from=&to=&store= along — switching page
-// keeps what you were looking at. Customer pages aren't date/store based.
+// keeps what you were looking at. Customer pages aren't date/store based,
+// except items marked `filtered` themselves (Customer Events).
 const NAV_GROUPS = [
   {
     label: 'Stores & team',
@@ -44,6 +45,7 @@ const NAV_GROUPS = [
     filtered: false,
     items: [
       { href: '/dashboard/journey', label: 'Customer Timeline', icon: Route },
+      { href: '/dashboard/customer-events', label: 'Customer Events', icon: BarChart3, filtered: true },
       { href: '/dashboard/abandoned-carts', label: 'Abandoned Carts', icon: ShoppingCart },
       { href: '/dashboard/wishlist', label: 'Wishlist', icon: Heart },
       { href: '/dashboard/recently-viewed', label: 'Recently Viewed', icon: Eye },
@@ -61,12 +63,12 @@ function NavMenu({ query }) {
       <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
       <SidebarGroupContent>
         <SidebarMenu>
-          {group.items.map(({ href, label, icon: Icon }) => (
+          {group.items.map(({ href, label, icon: Icon, filtered }) => (
             <SidebarMenuItem key={href}>
               {/* Sub-pages (e.g. one customer's journey) keep their section highlighted. */}
               <SidebarMenuButton asChild isActive={pathname === href || (href !== '/dashboard' && pathname.startsWith(`${href}/`))}>
                 {/* On mobile the sidebar is a Sheet — close it once a page is picked. */}
-                <Link href={group.filtered && query ? `${href}?${query}` : href} onClick={() => setOpenMobile(false)}>
+                <Link href={(group.filtered || filtered) && query ? `${href}?${query}` : href} onClick={() => setOpenMobile(false)}>
                   <Icon />
                   <span>{label}</span>
                 </Link>

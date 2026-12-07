@@ -86,10 +86,11 @@ async function ornaverseVisits() {
  *   from/to bound the feed (to exclusive); `mobile` (10-digit key) instead
  *   returns one customer's whole history and skips store-session events;
  *   `store` (company_id) keeps only that store's events; `onlyLogged` keeps
- *   only change-log events.
+ *   only change-log events; `limit` caps the events returned (pass Infinity
+ *   when every event is needed, e.g. to count them — lib/customerEvents.js).
  * @returns {Promise<{ events: object[], truncated: boolean, sources: { ornaverse: boolean, liveCheck: boolean } }>}
  */
-export async function loadEvents(db, { from = null, to = null, mobile = null, store = null, onlyLogged = false }) {
+export async function loadEvents(db, { from = null, to = null, mobile = null, store = null, onlyLogged = false, limit = MAX_EVENTS }) {
   const inRange = (at) => {
     const t = at ? new Date(at).getTime() : NaN;
     if (Number.isNaN(t)) return false;
@@ -193,7 +194,7 @@ export async function loadEvents(db, { from = null, to = null, mobile = null, st
     push({
       id: `cart-${c._id}`, at: c.updatedAt, kind: 'cart', type: 'cart', event: 'Cart left — not purchased',
       companyIds: c.company_id != null ? [c.company_id] : [], store: storeOf(c.company_id), login: null,
-      customer: c.customerName ?? null, mobile: c.mobileKey ?? null,
+      customer: c.customerName ?? null, mobile: c.mobileKey ?? null, partyId: c.party_id ?? null,
       detail: `${count} item${count === 1 ? '' : 's'}: ${itemNames(c.items, 'itemName')}`, amount: c.total ?? null,
     });
   }
@@ -202,7 +203,7 @@ export async function loadEvents(db, { from = null, to = null, mobile = null, st
     push({
       id: `doc-${p._id}`, at: billTime(p), kind: p.documentType ?? 'invoice', type: 'sale', event: DOC_LABEL[p.documentType] ?? p.documentType,
       companyIds: p.companyId != null ? [p.companyId] : [], store: names.get(p.companyId) ?? p.storeName ?? storeOf(p.companyId), login: null,
-      customer: p.customerName ?? null, mobile: mobileKey(p.customerMobile),
+      customer: p.customerName ?? null, mobile: mobileKey(p.customerMobile), partyId: p.customerId ?? null,
       detail: [p.documentNo, itemNames(p.items, 'item_name'), salespersonOf(p, employees) && `Salesperson: ${salespersonOf(p, employees)}`]
         .filter(Boolean).join(' · '),
       amount: p.totalAmount ?? null,
@@ -217,7 +218,7 @@ export async function loadEvents(db, { from = null, to = null, mobile = null, st
   const toEvent = (c) => ({
     id: `log-${c._id}`, at: c.at, kind: c.kind, type: 'change', event: c.event, logged: true,
     companyIds: c.companyIds ?? [], store: (c.companyIds ?? []).map(storeOf).join(' + ') || null, login: null,
-    customer: c.customer ?? null, mobile: c.mobile ?? null, detail: c.detail ?? null, amount: c.amount ?? null,
+    customer: c.customer ?? null, mobile: c.mobile ?? null, partyId: c.partyId ?? null, detail: c.detail ?? null, amount: c.amount ?? null,
   });
   const loggedChanges = changes.filter(liveChange);
   for (const c of loggedChanges.filter((x) => x.companyIds?.length)) push(toEvent(c));
@@ -238,7 +239,7 @@ export async function loadEvents(db, { from = null, to = null, mobile = null, st
     for (const item of doc.items ?? []) {
       push({
         id: `rv-${doc._id}-${item.item_id}-${item.viewedAt}`, at: item.viewedAt, kind: 'view', type: 'product', event: 'Viewed product',
-        ...placed(doc.mobileKey, item.viewedAt), login: null, customer: doc.customerName ?? null, mobile: doc.mobileKey ?? null,
+        ...placed(doc.mobileKey, item.viewedAt), login: null, customer: doc.customerName ?? null, mobile: doc.mobileKey ?? null, partyId: doc.party_id ?? null,
         detail: [item.item_name, item.item_code].filter(Boolean).join(' · '),
       });
     }
@@ -248,7 +249,7 @@ export async function loadEvents(db, { from = null, to = null, mobile = null, st
     for (const item of doc.items ?? []) {
       push({
         id: `wl-${doc._id}-${item.item_id}-${item.addedAt}`, at: item.addedAt, kind: 'wishlist', type: 'product', event: 'Added to wishlist',
-        ...placed(doc.mobileKey, item.addedAt), login: null, customer: doc.customerName ?? null, mobile: doc.mobileKey ?? null,
+        ...placed(doc.mobileKey, item.addedAt), login: null, customer: doc.customerName ?? null, mobile: doc.mobileKey ?? null, partyId: doc.party_id ?? null,
         detail: [item.item_name, item.item_size_name && `size ${item.item_size_name}`].filter(Boolean).join(' · '),
       });
     }
@@ -272,8 +273,8 @@ export async function loadEvents(db, { from = null, to = null, mobile = null, st
 
   events.sort((a, b) => new Date(b.at) - new Date(a.at));
   return {
-    events: events.slice(0, MAX_EVENTS),
-    truncated: events.length > MAX_EVENTS,
+    events: events.slice(0, limit),
+    truncated: events.length > limit,
     sources: { ornaverse: visits !== null, liveCheck: live !== null },
   };
 }
