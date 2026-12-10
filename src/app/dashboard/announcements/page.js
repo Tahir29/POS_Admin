@@ -6,10 +6,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Megaphone, Pencil, Power, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { CheckCheck, Download, Megaphone, Pencil, Power, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -21,7 +24,7 @@ const EMPTY_FORM = { message: '', mode: 'pinned', allStores: true, storeIds: [] 
 
 const MODE_INFO = {
   pinned: { label: 'Pinned', help: 'Stays on the POS dashboard until you turn it off.' },
-  once: { label: 'Show once', help: 'A pop-up on the POS dashboard; each staff login sees it until they close it.' },
+  once: { label: 'Show once', help: 'A pop-up on the POS dashboard; it keeps appearing for each staff login until they press "Got it". Who acknowledged it, and when, is recorded.' },
 };
 
 async function callApi(url, { method = 'GET', body } = {}) {
@@ -182,7 +185,7 @@ function AnnouncementForm({ stores, editing, onSaved, onCancel }) {
   );
 }
 
-function AnnouncementRow({ a, busy, onAction, onEdit }) {
+function AnnouncementRow({ a, busy, onAction, onEdit, onAcks }) {
   return (
     <Card size="sm" className={a.active ? '' : 'opacity-70'}>
       <CardContent className="flex flex-col gap-3">
@@ -196,9 +199,16 @@ function AnnouncementRow({ a, busy, onAction, onEdit }) {
           <span className="text-xs text-muted-foreground">
             {dateTime(a.createdAt)}{a.createdBy ? ` · ${a.createdBy}` : ''}
             {a.updatedAt && a.updatedAt !== a.createdAt ? ` · edited ${dateTime(a.updatedAt)}` : ''}
-            {a.mode === 'once' ? ` · closed by ${a.seenBy} staff login${a.seenBy === 1 ? '' : 's'}` : ''}
+            {a.mode === 'once' ? ` · acknowledged by ${a.seenBy} login${a.seenBy === 1 ? '' : 's'}` : ''}
+            {a.mode === 'once' && a.shownNotAcknowledged ? ` · ${a.shownNotAcknowledged} shown, not acknowledged yet` : ''}
           </span>
           <div className="flex flex-wrap gap-1.5">
+            {a.mode === 'once' && (
+              <Button size="sm" variant="outline" onClick={() => onAcks(a)}>
+                <CheckCheck />
+                Acknowledgements
+              </Button>
+            )}
             <Button size="sm" variant={a.active ? 'outline' : 'default'} disabled={busy} onClick={() => onAction(a, { active: !a.active }, a.active ? 'Turned off.' : 'Turned on.')}>
               <Power />
               {a.active ? 'Turn off' : 'Turn on'}
@@ -225,6 +235,142 @@ function AnnouncementRow({ a, busy, onAction, onEdit }) {
   );
 }
 
+const STORE_STATUS = {
+  acknowledged: { label: 'Acknowledged', variant: 'default' },
+  shown: { label: 'Shown, not acknowledged', variant: 'secondary' },
+  not_seen: { label: 'Not seen yet', variant: 'outline' },
+};
+
+const csvCell = (v) => {
+  const t = v == null ? '' : String(v);
+  return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+};
+
+/** Every login's record as a CSV — kept by head office as proof of who acknowledged what, and when. */
+function downloadCsv(report) {
+  const head = ['Store', 'Login', 'First shown', 'Times shown', 'Acknowledged ("Got it")', 'Device', 'IP'];
+  const lines = report.rows.map((r) => [
+    r.store, r.username, r.shownAt ? dateTime(r.shownAt) : (r.beforeTracking ? 'not tracked' : ''), r.timesShown ?? '',
+    r.acknowledgedAt ? dateTime(r.acknowledgedAt) : 'Not acknowledged', r.device ?? '', r.ip ?? '',
+  ]);
+  for (const s of report.stores.filter((x) => x.status === 'not_seen')) lines.push([s.store, '', '', '', 'Not seen by anyone', '', '']);
+  const csv = [head, ...lines].map((l) => l.map(csvCell).join(',')).join('\r\n');
+  const url = URL.createObjectURL(new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8' }));
+  const link = Object.assign(document.createElement('a'), { href: url, download: `announcement-acknowledgements-${report.id}-v${report.revision}.csv` });
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function AcknowledgementsDialog({ announcement, onClose }) {
+  const [revision, setRevision] = useState(null);
+  const [state, setState] = useState({ key: null, report: null, error: null });
+  const id = announcement?.id ?? null;
+  const key = id ? `${id}:${revision ?? 'current'}` : null;
+
+  useEffect(() => {
+    if (!id) return undefined;
+    let cancelled = false;
+    callApi(`/api/announcements/${id}${revision ? `?revision=${revision}` : ''}`)
+      .then((report) => { if (!cancelled) setState({ key, report, error: null }); })
+      .catch((err) => { if (!cancelled) setState({ key, report: null, error: err.message }); });
+    return () => { cancelled = true; };
+  }, [id, revision, key]);
+
+  const report = state.key === key ? state.report : null;
+  const error = state.key === key ? state.error : null;
+  const close = () => { setRevision(null); onClose(); };
+
+  return (
+    <Dialog open={!!announcement} onOpenChange={(open) => { if (!open) close(); }}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-4xl">
+        <DialogHeader>
+          <DialogTitle>Acknowledgements</DialogTitle>
+          <DialogDescription className="line-clamp-2 whitespace-pre-wrap">{announcement?.message}</DialogDescription>
+        </DialogHeader>
+
+        {error && <p className="text-sm text-destructive">{error}</p>}
+        {!report && !error && <Skeleton className="h-40 w-full" />}
+
+        {report && (
+          <div className="flex flex-col gap-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap gap-2 text-sm">
+                <Badge>{report.totals.storesAcknowledged} of {report.totals.storesTargeted} stores acknowledged</Badge>
+                <Badge variant="secondary">{report.totals.loginsAcknowledged} logins acknowledged</Badge>
+                {report.totals.loginsNotAcknowledged > 0 && <Badge variant="outline">{report.totals.loginsNotAcknowledged} shown, not acknowledged</Badge>}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {report.currentRevision > 1 && (
+                  <Select value={String(report.revision)} onValueChange={(v) => setRevision(Number(v))}>
+                    <SelectTrigger size="sm" className="w-44" aria-label="Version"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {Array.from({ length: report.currentRevision }, (_, i) => report.currentRevision - i).map((r) => (
+                        <SelectItem key={r} value={String(r)}>Version {r}{r === report.currentRevision ? ' (current)' : ''}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+                <Button size="sm" variant="outline" onClick={() => downloadCsv(report)}><Download />Download CSV</Button>
+              </div>
+            </div>
+            {report.revision !== report.currentRevision && (
+              <p className="text-xs text-muted-foreground">Showing an earlier version. The message above is the current text; it was edited or sent again after this version.</p>
+            )}
+
+            <section className="flex flex-col gap-2">
+              <h3 className="text-sm font-semibold">By store</h3>
+              <Table>
+                <TableHeader>
+                  <TableRow><TableHead>Store</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Logins acknowledged</TableHead><TableHead>First acknowledged</TableHead></TableRow>
+                </TableHeader>
+                <TableBody>
+                  {report.stores.map((s) => (
+                    <TableRow key={s.companyId}>
+                      <TableCell>{s.store}{s.notTargeted ? <span className="text-xs text-muted-foreground"> (no longer targeted)</span> : null}</TableCell>
+                      <TableCell><Badge variant={STORE_STATUS[s.status].variant}>{STORE_STATUS[s.status].label}</Badge></TableCell>
+                      <TableCell className="text-right tabular-nums">{s.acknowledged}{s.notAcknowledged ? <span className="text-muted-foreground"> (+{s.notAcknowledged} pending)</span> : null}</TableCell>
+                      <TableCell>{s.firstAcknowledgedAt ? dateTime(s.firstAcknowledgedAt) : '—'}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </section>
+
+            <section className="flex flex-col gap-2">
+              <h3 className="text-sm font-semibold">By login</h3>
+              {report.rows.length ? (
+                <Table>
+                  <TableHeader>
+                    <TableRow><TableHead>Store</TableHead><TableHead>Login</TableHead><TableHead>First shown</TableHead><TableHead>Acknowledged</TableHead><TableHead>Device</TableHead></TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {report.rows.map((r) => (
+                      <TableRow key={`${r.username}:${r.companyId}`}>
+                        <TableCell>{r.store}</TableCell>
+                        <TableCell className="font-medium">{r.username}</TableCell>
+                        <TableCell>
+                          {r.shownAt ? dateTime(r.shownAt) : <span className="text-muted-foreground">{r.beforeTracking ? 'Not tracked' : '—'}</span>}
+                          {r.timesShown > 1 ? <span className="text-xs text-muted-foreground"> · {r.timesShown}×</span> : null}
+                        </TableCell>
+                        <TableCell>{r.acknowledgedAt ? dateTime(r.acknowledgedAt) : <Badge variant="outline">Not yet</Badge>}</TableCell>
+                        <TableCell className="text-muted-foreground">{r.device ?? '—'}{r.ip ? <span className="block text-xs">{r.ip}</span> : null}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              ) : <p className="text-sm text-muted-foreground">No POS login has seen it yet.</p>}
+              <p className="text-xs text-muted-foreground">
+                One row per POS login, with the store it was signed in to. The pop-up can only be closed with &ldquo;Got it&rdquo;, so &ldquo;Acknowledged&rdquo; means that login pressed it at that time.
+                Records made before tracking started show only when it was closed.
+              </p>
+            </section>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export default function AnnouncementsPage() {
   const router = useRouter();
   const [rows, setRows] = useState(null);
@@ -233,6 +379,7 @@ export default function AnnouncementsPage() {
   const [editing, setEditing] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [acksFor, setAcksFor] = useState(null);
 
   // Bumping reloadKey re-fetches; the cancelled flag drops a stale response.
   const [reloadKey, setReloadKey] = useState(0);
@@ -313,7 +460,7 @@ export default function AnnouncementsPage() {
           <section className="flex flex-col gap-2">
             <h2 className="text-sm font-semibold">Live on the POS ({active.length})</h2>
             {active.length ? active.map((a) => (
-              <AnnouncementRow key={a.id} a={a} busy={busyId === a.id} onAction={onAction}
+              <AnnouncementRow key={a.id} a={a} busy={busyId === a.id} onAction={onAction} onAcks={setAcksFor}
                 onEdit={(row) => { setEditing(row); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
             )) : <p className="text-sm text-muted-foreground">Nothing is showing on the POS right now.</p>}
           </section>
@@ -321,13 +468,15 @@ export default function AnnouncementsPage() {
             <section className="flex flex-col gap-2">
               <h2 className="text-sm font-semibold">Turned off ({inactive.length})</h2>
               {inactive.map((a) => (
-                <AnnouncementRow key={a.id} a={a} busy={busyId === a.id} onAction={onAction}
+                <AnnouncementRow key={a.id} a={a} busy={busyId === a.id} onAction={onAction} onAcks={setAcksFor}
                   onEdit={(row) => { setEditing(row); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
               ))}
             </section>
           )}
         </>
       )}
+
+      <AcknowledgementsDialog announcement={acksFor} onClose={() => setAcksFor(null)} />
     </div>
   );
 }
