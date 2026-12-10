@@ -55,4 +55,23 @@ export const COLLECTIONS = {
   CHANGE_LOG:      'adminChangeLog',
   SNAPSHOTS:       'adminSnapshots',
   ADMIN_META:      'adminMeta',
+
+  // Store announcements: written here (lib/announcements.js), READ by
+  // lucira-pos (its lib/mongo/announcements.js) — keep both names in step.
+  ANNOUNCEMENTS:   'adminAnnouncements',
+  // Written by lucira-pos when an operator closes a "show once" announcement; read-only here.
+  ANNOUNCEMENT_READS: 'announcementReads_POS',
+
+  // Store targets: written here (lib/targets.js), READ by lucira-pos (its lib/mongo/storeTargets.js).
+  STORE_TARGETS:   'storeTargets',
+  STORE_TARGET_LOG: 'storeTargetLog',
+  // Written by lucira-pos each time a store's dashboard works out its progress; read-only here.
+  STORE_TARGET_PROGRESS: 'storeTargetProgress_POS',
+
+  // Head-office follow-up lists: written here (lib/followUps), READ by lucira-pos (its lib/mongo/hqFollowUps.js).
+  HQ_LISTS:        'hqFollowUpLists',
+  HQ_ITEMS:        'hqFollowUpItems',
+  // lucira-pos's own collections, read-only here: call logs and its copy of OrnaVerse walk-ins.
+  BUYER_CALLS:     'buyerCalls_POS',
+  CRM_VISITS:      'crmVisits_POS',
 };

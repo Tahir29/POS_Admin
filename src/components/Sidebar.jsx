@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { clientLogout } from '@/lib/clientLogout';
 import {
-  Activity, BarChart3, Eye, Footprints, GanttChart, Heart, History, IndianRupee, LayoutDashboard, LogIn, LogOut, Route, ShoppingCart, Store, Users,
+  Activity, BarChart3, Eye, Footprints, Megaphone, GanttChart, Heart, History, IndianRupee, LayoutDashboard, ListChecks, LogIn, LogOut, Route, ShoppingCart, Store, Target, Users,
 } from 'lucide-react';
 import {
   Sidebar,
@@ -38,6 +38,15 @@ const NAV_GROUPS = [
       { href: '/dashboard/store-activity', label: 'Store Activity', icon: Store },
       { href: '/dashboard/pos-sessions', label: 'POS Sessions', icon: LogIn },
       { href: '/dashboard/walk-ins', label: 'Walk-Ins', icon: Footprints },
+    ],
+  },
+  {
+    label: 'POS',
+    filtered: false,
+    items: [
+      { href: '/dashboard/targets', label: 'Store targets', icon: Target },
+      { href: '/dashboard/follow-ups', label: 'Follow-ups', icon: ListChecks },
+      { href: '/dashboard/announcements', label: 'Announcements', icon: Megaphone },
     ],
   },
   {

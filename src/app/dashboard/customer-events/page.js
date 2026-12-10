@@ -7,6 +7,8 @@
 import { Suspense, useMemo } from 'react';
 import FilterBar from '@/components/FilterBar';
 import RemoteDataTable from '@/components/RemoteDataTable';
+import { Download } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { useFilters } from '@/hooks/use-filters';
 import { dash, dateTime, money } from '@/lib/format';
@@ -54,6 +56,42 @@ function Summary({ data }) {
         ))}
       </div>
     </div>
+  );
+}
+
+// The same records as WebEngage events (lib/webengageExport.js). Plain
+// links: the browser downloads the file with the session cookie attached.
+function WebEngageDownload() {
+  const { from, to } = useFilters();
+  const range = `from=${from}&to=${to}`;
+  const links = [
+    { label: 'CSV — these dates', href: `/api/webengage-export?${range}&format=csv` },
+    { label: 'JSON — these dates', href: `/api/webengage-export?${range}&format=json` },
+    { label: 'CSV — all time', href: '/api/webengage-export?all=1&format=csv' },
+    { label: 'JSON — all time', href: '/api/webengage-export?all=1&format=json' },
+  ];
+  return (
+    <Card size="sm" className="mb-4">
+      <CardContent className="flex flex-col gap-3">
+        <div>
+          <div className="text-sm font-medium">Download as WebEngage events</div>
+          <p className="text-xs text-muted-foreground">
+            Views, wishlist, cart adds/removals, purchases and walk-ins in WebEngage&apos;s own format (all stores).
+            CSV opens in Excel; JSON is the exact WebEngage API body. Only a download — nothing is sent to WebEngage.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {links.map((l) => (
+            <Button key={l.href} asChild size="sm" variant="outline">
+              <a href={l.href} download>
+                <Download />
+                {l.label}
+              </a>
+            </Button>
+          ))}
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -111,6 +149,7 @@ export default function CustomerEventsPage() {
       </p>
       <Suspense>
         <FilterBar />
+        <WebEngageDownload />
         <CustomerEventsTable />
       </Suspense>
     </div>
