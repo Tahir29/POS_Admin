@@ -1,12 +1,14 @@
 'use client';
 
 // Type a message and show it on the POS dashboard of all stores, one store
-// or several. Pinned = banner until turned off here; Show once = a toast each
-// staff login sees once. See lib/announcements.js.
+// or several. Pinned = banner; Show once = a pop-up each staff login must
+// acknowledge. Each can start now or at a set time, and end at a set time
+// (it then disappears from the POS on its own) or stay until turned off.
+// All times are entered and shown in India time. See lib/announcements.js.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { CheckCheck, Download, Megaphone, Pencil, Power, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { CalendarClock, CheckCheck, Download, Megaphone, Pencil, Play, Power, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -19,11 +21,84 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { dateTime } from '@/lib/format';
 
-const MAX_MESSAGE = 1000; // same limit as lib/announcements.js
-const EMPTY_FORM = { message: '', mode: 'pinned', allStores: true, storeIds: [] };
+const MAX_MESSAGE = 1000; // same limits as lib/announcements.js
+const MAX_TITLE = 80;
+const MIN_DURATION_MS = 5 * 60 * 1000;
+const EMPTY_FORM = {
+  title: '', message: '', priority: 'info', mode: 'pinned', allStores: true, storeIds: [],
+  startMode: 'now', startsAtLocal: '', endChoice: 'none', endsAtLocal: '',
+};
+
+// <input type="datetime-local"> values are India wall-clock time ("2026-12-21T15:30"), whatever the browser's zone.
+const IST_OFFSET_MS = 330 * 60 * 1000;
+const toIstInput = (d) => (d ? new Date(new Date(d).getTime() + IST_OFFSET_MS).toISOString().slice(0, 16) : '');
+const fromIstInput = (v) => {
+  if (!v) return null;
+  const d = new Date(`${v}:00+05:30`);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+/** "3 days", "5h 20m", "45m" — the length of a span. */
+function spanLabel(ms) {
+  if (ms >= DAY) {
+    const days = Math.round(ms / HOUR / 24 * 10) / 10;
+    return `${days} day${days === 1 ? '' : 's'}`;
+  }
+  const total = Math.max(Math.round(ms / MINUTE), 1); // round once, so 5h 59.6m reads "6h", never "5h 60m"
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return h ? `${h}h${m ? ` ${m}m` : ''}` : `${m}m`;
+}
+
+// Quick end times, counted from the start (or now). "End of today" = 11:59 pm India time on the start's day.
+const END_PRESETS = [
+  { key: 'none', label: 'Until I turn it off' },
+  { key: 'today', label: 'End of day', at: (base) => new Date(`${toIstInput(base).slice(0, 10)}T23:59:00+05:30`) },
+  { key: '1d', label: '24 hours', at: (base) => new Date(base.getTime() + DAY) },
+  { key: '3d', label: '3 days', at: (base) => new Date(base.getTime() + 3 * DAY) },
+  { key: '7d', label: '1 week', at: (base) => new Date(base.getTime() + 7 * DAY) },
+  { key: 'custom', label: 'Pick date & time' },
+];
+
+const PRIORITY_INFO = {
+  info: { label: 'Info', dot: 'bg-sky-500', help: 'Everyday notice, in the brand colours.' },
+  important: { label: 'Important', dot: 'bg-amber-500', help: 'Amber — stands out from everyday notices.' },
+  urgent: { label: 'Urgent', dot: 'bg-red-500', help: 'Red, shown first — for things staff must act on now.' },
+};
+
+/** Same rule as statusOf in lib/announcements.js, worked out here so the list follows the clock between reloads. */
+function statusOf(a, now) {
+  if (!a.active) return 'off';
+  if (a.startsAt && new Date(a.startsAt) > now) return 'scheduled';
+  if (a.endsAt && new Date(a.endsAt) <= now) return 'ended';
+  return 'live';
+}
+
+const STATUS_INFO = {
+  live: { label: 'Live', className: 'bg-emerald-600 text-white' },
+  scheduled: { label: 'Scheduled', className: 'bg-sky-600 text-white' },
+  ended: { label: 'Ended', className: 'bg-muted text-muted-foreground' },
+  off: { label: 'Off', className: 'bg-muted text-muted-foreground' },
+};
+
+/** The timing line under an announcement, e.g. "Ends 24 Dec 2026, 6:00 pm · in 2.5 days". */
+function timingText(a, status, now) {
+  const end = a.endsAt ? new Date(a.endsAt) : null;
+  const start = a.startsAt ? new Date(a.startsAt) : null;
+  if (status === 'scheduled') {
+    return `Starts ${dateTime(start)} · in ${spanLabel(start - now)}${end ? ` · runs ${spanLabel(end - start)}` : ' · no end time'}`;
+  }
+  if (status === 'ended') return `Ended ${dateTime(end)}`;
+  if (status === 'live') return end ? `Ends ${dateTime(end)} · in ${spanLabel(end - now)}` : 'No end time — stays until you turn it off';
+  return end ? `End time ${dateTime(end)}` : 'No end time';
+}
 
 const MODE_INFO = {
-  pinned: { label: 'Pinned', help: 'Stays on the POS dashboard until you turn it off.' },
+  pinned: { label: 'Pinned', help: 'A banner on the POS dashboard until its end time, or until you turn it off.' },
   once: { label: 'Show once', help: 'A pop-up on the POS dashboard; it keeps appearing for each staff login until they press "Got it". Who acknowledged it, and when, is recorded.' },
 };
 
@@ -95,14 +170,50 @@ function StorePicker({ stores, allStores, storeIds, onChange, disabled }) {
 
 function AnnouncementForm({ stores, editing, onSaved, onCancel }) {
   // Remounted (key) whenever a different announcement is picked for editing.
-  const [form, setForm] = useState(() => (editing
-    ? { message: editing.message, mode: editing.mode, allStores: editing.allStores, storeIds: editing.storeIds }
-    : EMPTY_FORM));
+  const [form, setForm] = useState(() => {
+    if (!editing) return EMPTY_FORM;
+    const later = editing.startsAt && new Date(editing.startsAt) > new Date();
+    return {
+      title: editing.title ?? '', message: editing.message, priority: editing.priority ?? 'info',
+      mode: editing.mode, allStores: editing.allStores, storeIds: editing.storeIds,
+      startMode: later ? 'later' : 'now', startsAtLocal: later ? toIstInput(editing.startsAt) : '',
+      endChoice: editing.endsAt ? 'custom' : 'none', endsAtLocal: toIstInput(editing.endsAt),
+    };
+  });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
 
+  // Re-render every 30 s so "in 3h" and the past-time checks follow the clock while the form is open.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 30 * 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  const startsAt = form.startMode === 'later' ? fromIstInput(form.startsAtLocal) : null;
+  const endsAt = form.endChoice === 'none' ? null : fromIstInput(form.endsAtLocal);
+  const effectiveStart = startsAt && startsAt > now ? startsAt : now;
+
+  // Same checks as checkTiming in lib/announcements.js, so the button explains itself before the server refuses.
+  let timingError = null;
+  if (form.startMode === 'later' && !startsAt) timingError = 'Pick when it should start.';
+  else if (form.startMode === 'later' && startsAt <= now) timingError = 'The start time has passed — pick a later one, or "Now".';
+  else if (form.endChoice !== 'none' && !endsAt) timingError = 'Pick when it should end.';
+  else if (endsAt && endsAt <= now) timingError = 'The end time has already passed.';
+  else if (endsAt && endsAt - effectiveStart < MIN_DURATION_MS) timingError = 'End it at least 5 minutes after it starts.';
+
+  const pickEnd = (key) => {
+    const preset = END_PRESETS.find((p) => p.key === key);
+    setForm((f) => ({
+      ...f,
+      endChoice: key,
+      endsAtLocal: preset.at ? toIstInput(preset.at(effectiveStart)) : key === 'custom' ? (f.endsAtLocal || toIstInput(new Date(effectiveStart.getTime() + DAY))) : '',
+    }));
+  };
+
   const trimmed = form.message.trim();
-  const valid = trimmed.length > 0 && trimmed.length <= MAX_MESSAGE && (form.allStores || form.storeIds.length > 0);
+  const valid = trimmed.length > 0 && trimmed.length <= MAX_MESSAGE && form.title.trim().length <= MAX_TITLE
+    && (form.allStores || form.storeIds.length > 0) && !timingError;
 
   const submit = async (e) => {
     e.preventDefault();
@@ -110,11 +221,16 @@ function AnnouncementForm({ stores, editing, onSaved, onCancel }) {
     setSaving(true);
     setError(null);
     try {
-      const body = { message: form.message, mode: form.mode, allStores: form.allStores, storeIds: form.storeIds };
+      const body = {
+        title: form.title, message: form.message, priority: form.priority, mode: form.mode,
+        allStores: form.allStores, storeIds: form.storeIds,
+        startsAt: startsAt ? startsAt.toISOString() : null,
+        endsAt: endsAt ? endsAt.toISOString() : null,
+      };
       if (editing) await callApi(`/api/announcements/${editing.id}`, { method: 'PATCH', body });
       else await callApi('/api/announcements', { method: 'POST', body });
       setForm(EMPTY_FORM);
-      onSaved(editing ? 'Announcement updated.' : 'Announcement sent to the POS.');
+      onSaved(editing ? 'Announcement updated.' : startsAt ? `Scheduled — it appears on the POS at ${dateTime(startsAt)}.` : 'Announcement sent to the POS.');
     } catch (err) {
       setError(err.status === 401 ? 'Your session expired — sign in again.' : err.message);
     } finally {
@@ -127,11 +243,23 @@ function AnnouncementForm({ stores, editing, onSaved, onCancel }) {
       <CardHeader>
         <CardTitle>{editing ? 'Edit announcement' : 'New announcement'}</CardTitle>
         <CardDescription>
-          Shows on the POS dashboard of the stores you pick within 5 minutes — no POS reload needed.
+          It appears and disappears on the POS at the times you set, on its own. Edits and &ldquo;Turn off&rdquo; reach open POS dashboards within 5 minutes.
         </CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={submit} className="flex flex-col gap-5">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="announcement-title">Title <span className="font-normal text-muted-foreground">(optional)</span></Label>
+            <Input
+              id="announcement-title"
+              value={form.title}
+              onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
+              maxLength={MAX_TITLE}
+              placeholder="e.g. Gold rate update"
+              disabled={saving}
+            />
+          </div>
+
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="announcement-message">Message</Label>
             <Textarea
@@ -159,6 +287,65 @@ function AnnouncementForm({ stores, editing, onSaved, onCancel }) {
             <p className="text-xs text-muted-foreground">{MODE_INFO[form.mode].help}</p>
           </fieldset>
 
+          <fieldset className="flex flex-col gap-2" disabled={saving}>
+            <legend className="mb-1 text-sm font-medium">Priority</legend>
+            <div className="flex flex-wrap gap-2">
+              {Object.entries(PRIORITY_INFO).map(([priority, info]) => (
+                <Button key={priority} type="button" size="sm" variant={form.priority === priority ? 'default' : 'outline'} aria-pressed={form.priority === priority}
+                  onClick={() => setForm((f) => ({ ...f, priority }))}>
+                  <span className={`size-2 rounded-full ${info.dot}`} aria-hidden="true" />
+                  {info.label}
+                </Button>
+              ))}
+            </div>
+            <p className="text-xs text-muted-foreground">{PRIORITY_INFO[form.priority].help}</p>
+          </fieldset>
+
+          <fieldset className="flex flex-col gap-3 rounded-lg border p-3" disabled={saving}>
+            <legend className="px-1 text-sm font-medium">When (India time)</legend>
+            <div className="flex flex-col gap-2">
+              <span className="text-xs font-medium text-muted-foreground">Starts</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" size="sm" variant={form.startMode === 'now' ? 'default' : 'outline'} aria-pressed={form.startMode === 'now'}
+                  onClick={() => setForm((f) => ({ ...f, startMode: 'now', startsAtLocal: '' }))}>
+                  Now
+                </Button>
+                <Button type="button" size="sm" variant={form.startMode === 'later' ? 'default' : 'outline'} aria-pressed={form.startMode === 'later'}
+                  onClick={() => setForm((f) => ({ ...f, startMode: 'later', startsAtLocal: f.startsAtLocal || toIstInput(new Date(Math.ceil((now.getTime() + HOUR) / HOUR) * HOUR)) }))}>
+                  <CalendarClock />
+                  Schedule
+                </Button>
+                {form.startMode === 'later' && (
+                  <Input type="datetime-local" aria-label="Start date and time" className="h-8 w-auto" value={form.startsAtLocal}
+                    min={toIstInput(now)} onChange={(e) => setForm((f) => ({ ...f, startsAtLocal: e.target.value }))} />
+                )}
+              </div>
+            </div>
+            <div className="flex flex-col gap-2">
+              <span className="text-xs font-medium text-muted-foreground">Ends</span>
+              <div className="flex flex-wrap items-center gap-2">
+                {END_PRESETS.map((p) => (
+                  <Button key={p.key} type="button" size="sm" variant={form.endChoice === p.key ? 'default' : 'outline'} aria-pressed={form.endChoice === p.key}
+                    onClick={() => pickEnd(p.key)}>
+                    {p.label}
+                  </Button>
+                ))}
+              </div>
+              {form.endChoice !== 'none' && (
+                <Input type="datetime-local" aria-label="End date and time" className="h-8 w-auto self-start" value={form.endsAtLocal}
+                  min={toIstInput(effectiveStart)} onChange={(e) => setForm((f) => ({ ...f, endChoice: 'custom', endsAtLocal: e.target.value }))} />
+              )}
+            </div>
+            <p className={`text-xs ${timingError ? 'text-destructive' : 'text-muted-foreground'}`} role={timingError ? 'alert' : undefined}>
+              {timingError ?? <>
+                Shows {startsAt ? <>from <strong className="font-medium text-foreground">{dateTime(startsAt)}</strong></> : 'straight away'}
+                {endsAt
+                  ? <> until <strong className="font-medium text-foreground">{dateTime(endsAt)}</strong> ({spanLabel(endsAt - effectiveStart)}), then disappears from the POS on its own.</>
+                  : ' until you turn it off.'}
+              </>}
+            </p>
+          </fieldset>
+
           <StorePicker
             stores={stores}
             allStores={form.allStores}
@@ -172,12 +359,12 @@ function AnnouncementForm({ stores, editing, onSaved, onCancel }) {
           <div className="flex flex-wrap gap-2">
             <Button type="submit" disabled={!valid || saving}>
               <Megaphone />
-              {saving ? 'Saving…' : editing ? 'Save changes' : 'Send to POS'}
+              {saving ? 'Saving…' : editing ? 'Save changes' : startsAt ? 'Schedule' : 'Send to POS'}
             </Button>
             {editing && <Button type="button" variant="outline" onClick={onCancel} disabled={saving}>Cancel</Button>}
           </div>
           {editing?.mode === 'once' && (
-            <p className="text-xs text-muted-foreground">Changing the text shows it again to staff who already closed it.</p>
+            <p className="text-xs text-muted-foreground">Changing the title or message shows it again to staff who already closed it.</p>
           )}
         </form>
       </CardContent>
@@ -185,16 +372,30 @@ function AnnouncementForm({ stores, editing, onSaved, onCancel }) {
   );
 }
 
-function AnnouncementRow({ a, busy, onAction, onEdit, onAcks }) {
+function AnnouncementRow({ a, now, busy, onAction, onEdit, onAcks }) {
+  const status = statusOf(a, now);
+  const priority = PRIORITY_INFO[a.priority] ?? PRIORITY_INFO.info;
+  const showing = status === 'live';
   return (
-    <Card size="sm" className={a.active ? '' : 'opacity-70'}>
+    <Card size="sm" className={showing || status === 'scheduled' ? '' : 'opacity-75'}>
       <CardContent className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={a.active ? 'default' : 'outline'}>{a.active ? 'On' : 'Off'}</Badge>
+          <Badge className={STATUS_INFO[status].className}>{STATUS_INFO[status].label}</Badge>
+          <Badge variant="outline" className="gap-1.5">
+            <span className={`size-2 rounded-full ${priority.dot}`} aria-hidden="true" />
+            {priority.label}
+          </Badge>
           <Badge variant="secondary">{MODE_INFO[a.mode]?.label ?? a.mode}</Badge>
           <span className="text-xs text-muted-foreground">{a.stores || '—'}</span>
         </div>
-        <p className="whitespace-pre-wrap break-words text-sm">{a.message}</p>
+        <div className="flex flex-col gap-1">
+          {a.title && <p className="font-semibold break-words">{a.title}</p>}
+          <p className="whitespace-pre-wrap break-words text-sm">{a.message}</p>
+        </div>
+        <p className="flex items-center gap-1.5 text-xs font-medium text-foreground/80">
+          <CalendarClock className="size-3.5 shrink-0" aria-hidden="true" />
+          {timingText(a, status, now)}
+        </p>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs text-muted-foreground">
             {dateTime(a.createdAt)}{a.createdBy ? ` · ${a.createdBy}` : ''}
@@ -203,26 +404,43 @@ function AnnouncementRow({ a, busy, onAction, onEdit, onAcks }) {
             {a.mode === 'once' && a.shownNotAcknowledged ? ` · ${a.shownNotAcknowledged} shown, not acknowledged yet` : ''}
           </span>
           <div className="flex flex-wrap gap-1.5">
-            {a.mode === 'once' && (
+            {a.mode === 'once' && status !== 'scheduled' && (
               <Button size="sm" variant="outline" onClick={() => onAcks(a)}>
                 <CheckCheck />
                 Acknowledgements
               </Button>
             )}
-            <Button size="sm" variant={a.active ? 'outline' : 'default'} disabled={busy} onClick={() => onAction(a, { active: !a.active }, a.active ? 'Turned off.' : 'Turned on.')}>
-              <Power />
-              {a.active ? 'Turn off' : 'Turn on'}
-            </Button>
-            {a.mode === 'once' && (
+            {status === 'scheduled' && (
+              <Button size="sm" variant="outline" disabled={busy} title="Show it on the POS now instead of at the scheduled time"
+                onClick={() => onAction(a, { startsAt: null }, 'Started — it shows on the POS now.')}>
+                <Play />
+                Start now
+              </Button>
+            )}
+            {(showing || status === 'scheduled') && (
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => onAction(a, { active: false }, 'Turned off.')}>
+                <Power />
+                Turn off
+              </Button>
+            )}
+            {/* An "off" one whose end time has passed can't come back on as it is — Edit to give it a later end. */}
+            {status === 'off' && !(a.endsAt && new Date(a.endsAt) <= now) && (
+              <Button size="sm" disabled={busy} onClick={() => onAction(a, { active: true }, 'Turned on.')}>
+                <Power />
+                Turn on
+              </Button>
+            )}
+            {a.mode === 'once' && showing && (
               <Button size="sm" variant="outline" disabled={busy} title="Show it again to every staff login, including those who closed it"
                 onClick={() => onAction(a, { resend: true }, 'Sent again to every login.')}>
                 <RotateCcw />
                 Send again
               </Button>
             )}
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => onEdit(a)}>
+            <Button size="sm" variant={status === 'ended' ? 'default' : 'outline'} disabled={busy} onClick={() => onEdit(a)}
+              title={status === 'ended' ? 'Give it a later end time to show it again' : undefined}>
               <Pencil />
-              Edit
+              {status === 'ended' ? 'Edit / extend' : 'Edit'}
             </Button>
             <Button size="sm" variant="outline" disabled={busy} className="text-destructive" onClick={() => onAction(a, 'delete', 'Deleted.')}>
               <Trash2 />
@@ -424,9 +642,28 @@ export default function AnnouncementsPage() {
     }
   };
 
-  const [active, inactive] = useMemo(
-    () => [(rows ?? []).filter((r) => r.active), (rows ?? []).filter((r) => !r.active)],
-    [rows],
+  // The list follows the clock: one scheduled to start or end moves section without a reload.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 30 * 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  const groups = useMemo(() => {
+    const out = { live: [], scheduled: [], past: [] };
+    for (const r of rows ?? []) {
+      const status = statusOf(r, now);
+      if (status === 'live') out.live.push(r);
+      else if (status === 'scheduled') out.scheduled.push(r);
+      else out.past.push(r);
+    }
+    out.scheduled.sort((a, b) => new Date(a.startsAt) - new Date(b.startsAt));
+    return out;
+  }, [rows, now]);
+
+  const renderRow = (a) => (
+    <AnnouncementRow key={a.id} a={a} now={now} busy={busyId === a.id} onAction={onAction} onAcks={setAcksFor}
+      onEdit={(row) => { setEditing(row); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
   );
 
   return (
@@ -458,19 +695,19 @@ export default function AnnouncementsPage() {
       {rows !== null && (
         <>
           <section className="flex flex-col gap-2">
-            <h2 className="text-sm font-semibold">Live on the POS ({active.length})</h2>
-            {active.length ? active.map((a) => (
-              <AnnouncementRow key={a.id} a={a} busy={busyId === a.id} onAction={onAction} onAcks={setAcksFor}
-                onEdit={(row) => { setEditing(row); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
-            )) : <p className="text-sm text-muted-foreground">Nothing is showing on the POS right now.</p>}
+            <h2 className="text-sm font-semibold">Live on the POS ({groups.live.length})</h2>
+            {groups.live.length ? groups.live.map(renderRow) : <p className="text-sm text-muted-foreground">Nothing is showing on the POS right now.</p>}
           </section>
-          {inactive.length > 0 && (
+          {groups.scheduled.length > 0 && (
             <section className="flex flex-col gap-2">
-              <h2 className="text-sm font-semibold">Turned off ({inactive.length})</h2>
-              {inactive.map((a) => (
-                <AnnouncementRow key={a.id} a={a} busy={busyId === a.id} onAction={onAction} onAcks={setAcksFor}
-                  onEdit={(row) => { setEditing(row); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
-              ))}
+              <h2 className="text-sm font-semibold">Scheduled ({groups.scheduled.length})</h2>
+              {groups.scheduled.map(renderRow)}
+            </section>
+          )}
+          {groups.past.length > 0 && (
+            <section className="flex flex-col gap-2">
+              <h2 className="text-sm font-semibold">Ended or turned off ({groups.past.length})</h2>
+              {groups.past.map(renderRow)}
             </section>
           )}
         </>
