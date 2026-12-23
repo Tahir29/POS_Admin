@@ -81,4 +81,9 @@ export const COLLECTIONS = {
   LOSS_OF_SALE_RESPONSES: 'lossOfSaleResponses',
   // Written by lucira-pos: "Did the sale happen?" answered at each customer logout; read-only here.
   LOSS_OF_SALE_EVENTS:    'lossOfSaleEvents_POS',
+
+  // Catalogue stock (lib/catalogStock.js). Settings: written here, READ by lucira-pos (its
+  // lib/catalog/stockLocationRules.js). Location names: written by lucira-pos as OrnaVerse sends them; read here.
+  CATALOG_STOCK_SETTINGS:  'catalogStockSettings',
+  CATALOG_STOCK_LOCATIONS: 'catalogStockLocations_POS',
 };
