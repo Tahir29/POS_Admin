@@ -86,4 +86,9 @@ export const COLLECTIONS = {
   // lib/catalog/stockLocationRules.js). Location names: written by lucira-pos as OrnaVerse sends them; read here.
   CATALOG_STOCK_SETTINGS:  'catalogStockSettings',
   CATALOG_STOCK_LOCATIONS: 'catalogStockLocations_POS',
+
+  // System health (lib/systemHealth.js). Settings: written here, READ by lucira-pos (its lib/health/posHealth.js:
+  // the on/off switch and the secret that signs the admin's request for the full report). Checks: admin-owned.
+  SYSTEM_HEALTH_SETTINGS: 'systemHealthSettings',
+  SYSTEM_HEALTH_CHECKS:   'systemHealthChecks',
 };
