@@ -75,12 +75,13 @@ export const COLLECTIONS = {
   BUYER_CALLS:     'buyerCalls_POS',
   CRM_VISITS:      'crmVisits_POS',
 
-  // Loss of sale (lib/lossOfSale.js). Settings: written here, READ by lucira-pos (its lib/mongo/lossOfSale.js).
+  // Loss of sale (lib/lossOfSale.js). Settings and questions: written here, READ by lucira-pos (its
+  // lib/mongo/lossOfSale.js).
   LOSS_OF_SALE_SETTINGS:  'lossOfSaleSettings',
-  // Each store's Google Form answers, posted by the form's Apps Script to /api/loss-of-sale/webhook.
-  LOSS_OF_SALE_RESPONSES: 'lossOfSaleResponses',
   // Written by lucira-pos: "Did the sale happen?" answered at each customer logout; read-only here.
   LOSS_OF_SALE_EVENTS:    'lossOfSaleEvents_POS',
+  // Written by lucira-pos: each loss of sale form filled in on the POS; read-only here.
+  LOSS_OF_SALE_RECORDS:   'lossOfSaleRecords_POS',
 
   // Catalogue stock (lib/catalogStock.js). Settings: written here, READ by lucira-pos (its
   // lib/catalog/stockLocationRules.js). Location names: written by lucira-pos as OrnaVerse sends them; read here.

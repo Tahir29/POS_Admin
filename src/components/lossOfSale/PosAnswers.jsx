@@ -27,7 +27,7 @@ const COLUMNS = [
   { title: 'Sale happened?', data: 'answer', responsivePriority: 4 },
   { title: 'OrnaVerse today', data: 'posCheckText' },
   { title: 'Check', data: 'checkText' },
-  { title: 'Form opened', data: 'formText' },
+  { title: 'Loss of sale form', data: 'formText' },
   { title: 'Login', data: 'user' },
 ];
 
@@ -41,7 +41,7 @@ export default function PosAnswers({ events }) {
     answer: e.saleHappened ? 'Yes' : 'No',
     posCheckText: POS_CHECK[e.posCheck] ?? 'Could not check',
     checkText: e.mismatch ? `Differs${e.warned ? ' (warned, kept answer)' : ''}` : 'Matches',
-    formText: e.saleHappened ? '—' : e.formOpened ? 'Yes' : 'Blocked / not opened',
+    formText: e.saleHappened ? '—' : e.formFilled ? 'Filled' : e.googleForm ? 'Google Form (old)' : 'Not filled yet',
   })), [events]);
   const shown = rows.filter((r) => view === 'all'
     || (view === 'no' && !r.saleHappened)
