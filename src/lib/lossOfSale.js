@@ -4,16 +4,17 @@
 // (header ×, or switching customer), a store that has it turned on asks "Did the sale happen?":
 //   Yes → the usual Voice of Lucira feedback.
 //   No  → the visit ends and the POS's own loss of sale form opens (lucira-pos /loss-of-sale/new). Staff cannot
-//         leave it until it is saved. The form asks the questions set here (lib/lossOfSaleQuestions.js); store,
-//         date, customer name and mobile and the Jewelry Consultant are filled in by the POS.
+//         leave it until it is saved. The questions are one common set for every store, kept in the POS
+//         (lucira-pos lib/lossOfSale/questions.js); store, date, customer and Jewelry Consultant are filled in there.
 // Turned off (master or store) → the POS shows the usual feedback prompt, exactly as before.
-// Stores see their own records on the POS's Loss of Sale page; super admins see every store there.
+// Stores see their own records on the POS's Loss of Sale page; super admins (HO) see every store there.
+// This admin only switches it on and off (master + each store); questions and records live in the POS.
 //
 // lossOfSaleSettings   written here, READ by lucira-pos (its lib/mongo/lossOfSale.js) — keep both in step.
 //   { _id: 'master', enabled, updatedAt, updatedBy }
 //   { _id: 'store:<company_id>', companyId, enabled, updatedAt, updatedBy }   (older docs may still carry the
 //                                                                               Google formUrl/webhookKey; unused)
-//   { _id: 'questions', questions, version, updatedAt, updatedBy }
+//   { _id: 'questions', … }   an older admin-edited question set; no longer written here (the POS's defaults apply)
 //   The POS asks only when master.enabled && store.enabled.
 //
 // lossOfSaleEvents_POS  written by lucira-pos, read-only here: one per "Did the sale happen?" answer.
@@ -29,7 +30,6 @@
 
 import { COLLECTIONS } from './mongo';
 import { getStores } from './stores';
-import { DEFAULT_QUESTIONS, validateQuestions } from './lossOfSaleQuestions';
 
 export class LossOfSaleInputError extends Error {}
 
@@ -96,106 +96,4 @@ export async function updateStore(db, companyId, input, username) {
     { $set: { companyId: store.companyId, enabled: input.enabled, updatedAt: new Date(), updatedBy: username } },
     { upsert: true },
   );
-}
-
-// ── Questions ────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/** The question set the POS asks now (the defaults until one is saved here). */
-export async function getQuestions(db) {
-  const doc = await db.collection(COLLECTIONS.LOSS_OF_SALE_SETTINGS).findOne({ _id: QUESTIONS_ID });
-  if (!Array.isArray(doc?.questions) || !doc.questions.length) {
-    return { questions: DEFAULT_QUESTIONS, version: 0, isDefault: true, updatedAt: null, updatedBy: null };
-  }
-  return {
-    questions: doc.questions,
-    version: doc.version ?? 1,
-    isDefault: false,
-    updatedAt: doc.updatedAt ?? null,
-    updatedBy: doc.updatedBy ?? null,
-  };
-}
-
-/**
- * Saves a new question set. `version` is the one the editor loaded: if someone saved in between, nothing is
- * overwritten and the editor is asked to reload.
- */
-export async function saveQuestions(db, { questions, version }, username) {
-  const clean = validateQuestions(questions);
-  const col = db.collection(COLLECTIONS.LOSS_OF_SALE_SETTINGS);
-  const current = await col.findOne({ _id: QUESTIONS_ID }, { projection: { version: 1 } });
-  const currentVersion = current?.version ?? 0;
-  if (Number(version) !== currentVersion) {
-    throw new LossOfSaleInputError('Someone else changed the questions while you were editing. Reload to see their version.');
-  }
-  const next = currentVersion + 1;
-  const result = await col.updateOne(
-    { _id: QUESTIONS_ID, ...(current ? { version: currentVersion } : {}) },
-    { $set: { questions: clean, version: next, updatedAt: new Date(), updatedBy: username } },
-    { upsert: !current },
-  ).catch((err) => {
-    if (err?.code === 11000) return { matchedCount: 0, upsertedCount: 0 };
-    throw err;
-  });
-  if (!result.matchedCount && !result.upsertedCount) {
-    throw new LossOfSaleInputError('Someone else changed the questions while you were editing. Reload to see their version.');
-  }
-  return { questions: clean, version: next };
-}
-
-// ── Lists ────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/** Loss of sale forms (LIVE) in [from, to), newest first. */
-export async function listRecords(db, { from, to, store }) {
-  const docs = await db.collection(COLLECTIONS.LOSS_OF_SALE_RECORDS)
-    .find(
-      { env: 'LIVE', submitted_at: { $gte: from, $lt: to }, ...(store != null && { 'store.id': store }) },
-      { projection: { clientId: 0 } },
-    )
-    .sort({ submitted_at: -1 })
-    .limit(5000)
-    .toArray();
-  return docs.map((d) => ({
-    id: String(d._id),
-    submittedAt: d.submitted_at,
-    storeId: d.store?.id ?? null,
-    storeName: d.store?.name ?? null,
-    storeCode: d.store?.code ?? null,
-    customerName: d.customer?.name ?? null,
-    customerMobile: d.customer?.mobile ?? null,
-    mobileMasked: !!d.customer?.mobileMasked,
-    jcId: d.jc?.id ?? null,
-    jcName: d.jc?.name ?? null,
-    source: d.source ?? 'manual',
-    eventId: d.eventId ? String(d.eventId) : null,
-    user: d.submitted_by ?? null,
-    answers: d.answers ?? [],
-  }));
-}
-
-/** POS "Did the sale happen?" answers (LIVE) in [from, to), newest first. */
-export async function listEvents(db, { from, to, store }) {
-  const docs = await db.collection(COLLECTIONS.LOSS_OF_SALE_EVENTS)
-    .find({ env: 'LIVE', at: { $gte: from, $lt: to }, ...(store != null && { 'store.id': store }) })
-    .sort({ at: -1 })
-    .limit(5000)
-    .toArray();
-  return docs.map((d) => ({
-    id: String(d._id),
-    at: d.at,
-    storeId: d.store?.id ?? null,
-    storeName: d.store?.name ?? null,
-    storeCode: d.store?.code ?? null,
-    jcId: d.jc?.id ?? null,
-    jcName: d.jc?.name ?? null,
-    customerName: d.customer?.name ?? null,
-    customerMobile: d.customer?.mobile ?? null,
-    saleHappened: !!d.saleHappened,
-    posCheck: d.posCheck ?? null,
-    mismatch: !!d.mismatch,
-    warned: !!d.warned,
-    // Before the form moved into the POS (25 Dec 2026), a "No" opened a Google Form instead.
-    googleForm: d.formOpened !== undefined,
-    formFilled: !!d.recordId,
-    user: d.user ?? null,
-  }));
 }
